@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f6f2">
+  <meta name="referrer" content="no-referrer">
+  <title>FastikDrop · Отправить на ноутбук</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/sha256.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body class="phone-page">
+  <div class="phone-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="FastikDrop, главная"><img src="/icon.svg" width="34" height="34" alt=""><span>fastik<span class="brand-light">drop</span><span class="brand-period">.</span></span></a>
+      <span class="local-badge"><span class="tiny-dot"></span>Рядом. Приватно.</span>
+    </header>
+    <main>
+      <section class="phone-intro">
+        <p class="eyebrow">С IPHONE НА НОУТБУК</p>
+        <h1>Всё нужное.<br><span class="serif-accent">Уже рядом.</span></h1>
+        <p class="intro-copy">Фото, видео и файлы, которым<br>пора на большой экран.</p>
+        <div class="connection-illustration" aria-hidden="true"><div class="mini-phone"><span></span><b>↗</b></div><div class="transfer-dots"><i></i><i></i><i></i></div><div class="mini-laptop"><div>✓</div></div><span class="illustration-spark">✦</span></div>
+      </section>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section class="target-card" aria-label="Подключение">
+        <span class="device-symbol" aria-hidden="true">▱</span>
+        <div class="target-info"><div class="connection-label"><span id="connection-dot" class="status-dot idle"></span><span id="connection-text">Подключаемся…</span></div><h2 id="target-name">Ваш ноутбук</h2><p id="target-caption">Готовим защищённое соединение</p></div>
+        <span class="connection-lock" aria-label="Защищённое соединение">⌁</span>
+      </section>
+      <section id="pair-panel" class="pair-panel" hidden>
+        <h2>Начнём с QR-кода</h2><p>Запустите FastikDrop на ноутбуке. Подключите оба устройства к одной сети Wi-Fi и отсканируйте код камерой iPhone.</p>
+        <button id="reconnect" class="button secondary compact" type="button">Проверить подключение</button>
+        <details><summary>У меня есть ссылка подключения</summary><form id="reconnect-form"><label for="connection-link">Ссылка с экрана ноутбука</label><input id="connection-link" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/#code=…"><button class="button secondary" type="submit">Подключиться</button></form></details>
+      </section>
+      <section class="send-section" aria-labelledby="send-heading">
+        <div class="section-heading"><h2 id="send-heading">Что отправим?</h2><span>Без облака</span></div>
+        <button id="pick-photos" class="pick-button primary-pick" type="button" disabled><span class="pick-icon" aria-hidden="true">▧</span><span><strong>Фото и видео</strong><small>Выбрать из медиатеки</small></span><span class="pick-arrow" aria-hidden="true">↗</span></button>
+        <button id="pick-files" class="pick-button secondary-pick" type="button" disabled><span class="pick-icon" aria-hidden="true">▤</span><span><strong>Другие файлы</strong><small>Открыть приложение «Файлы»</small></span><span class="pick-arrow" aria-hidden="true">↗</span></button>
+        <input id="photos-input" class="visually-hidden" type="file" accept="image/*,video/*" multiple aria-label="Выбрать фото и видео">
+        <input id="files-input" class="visually-hidden" type="file" multiple aria-label="Выбрать файлы">
+        <p class="selection-note">До 50 ГБ на файл · Передача без пересжатия</p>
+      </section>
+      <section class="queue-section" aria-labelledby="queue-heading">
+        <div class="section-heading"><h2 id="queue-heading">Передачи <span id="queue-summary" class="count-badge">0</span></h2><span class="live-indicator">LIVE</span></div>
+        <div id="empty-queue" class="empty-queue"><span aria-hidden="true">↗</span><p>Здесь появятся ваши файлы</p><small>Выберите один или сразу несколько</small></div>
+        <div id="file-list" class="file-list"></div>
+        <p id="queue-count" class="queue-caption">Файлы отправляются по очереди</p>
+      </section>
+      <aside class="foreground-note"><span class="note-icon" aria-hidden="true">☼</span><div><strong>Оставьте Safari открытым</strong><p>Не блокируйте iPhone, пока идёт передача. Если связь прервётся, выберите тот же файл ещё раз, и мы продолжим.</p></div></aside>
+      <details class="help-details"><summary>Про оригиналы, iCloud и безопасность <span>+</span></summary><div class="help-content"><p>FastikDrop передаёт выбранные байты без сжатия. При экспорте из «Фото» iOS может изменить формат. Для точной копии исходника сначала экспортируйте его без изменений в «Файлы», затем выберите здесь.</p><p>Если оригинал хранится в iCloud, iPhone сначала скачает его. Подготовка большого видео может занять время.</p><p>Файлы идут напрямую на ваш ноутбук по HTTPS. После перезапуска FastikDrop нужен новый QR-код. Для продолжения незавершённой передачи используйте тот же браузер и снова выберите тот же файл.</p><p>Safari может предупредить о локальном сертификате. Инструкция и отпечаток сертификата есть на экране ноутбука. Сравните их перед настройкой доверия.</p></div></details>
+    </main>
+    <footer class="page-footer"><span>Только ваши устройства.</span><span>FastikDrop <span class="footer-flower">✻</span></span></footer>
+  </div>
+  <template id="file-template"><article class="file-row"><div class="file-top"><span class="file-glyph" aria-hidden="true">↗</span><div class="file-heading"><h3 class="file-name"></h3><p class="file-status" aria-live="polite"></p></div><span class="file-percent">0%</span></div><progress max="100" value="0" aria-label="Передано"></progress><div class="file-meta"><span class="file-size"></span><span class="file-detail"></span></div><div class="file-actions"><button class="text-button file-action" type="button">Пауза</button><button class="text-button muted file-cancel" type="button">Отменить</button></div></article></template>
+  <noscript><div class="noscript">Для передачи файлов включите JavaScript в Safari.</div></noscript>
+</body>
+</html>

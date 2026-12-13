@@ -1,0 +1,15 @@
+/dist/
+/build/
+/test-output/
+/.browser-deps/
+*.exe
+*.test
+
+.superpowers/
+__pycache__/
+*.py[cod]
+.DS_Store
+*.pem
+*.key
+.env
+.env.*

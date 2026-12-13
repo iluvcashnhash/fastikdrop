@@ -1,0 +1,212 @@
+name: Desktop CI and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  GOTOOLCHAIN: local
+  CGO_ENABLED: '0'
+
+jobs:
+  native:
+    name: Native ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux + WebKit
+            runner: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+            os: linux
+            arch: x64
+            binary: build/fastikdrop
+          - label: Windows x64
+            runner: windows-2025
+            goos: windows
+            goarch: amd64
+            os: windows
+            arch: x64
+            binary: build/windows-x64/FastikDrop.exe
+          - label: Windows ARM64
+            runner: windows-11-arm
+            goos: windows
+            goarch: arm64
+            os: windows
+            arch: arm64
+            binary: build/windows-arm64/FastikDrop.exe
+          - label: macOS Apple Silicon
+            runner: macos-15
+            goos: darwin
+            goarch: arm64
+            os: macos
+            arch: arm64
+            binary: build/macos-arm64/FastikDrop
+          - label: macOS Intel
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            os: macos
+            arch: x64
+            binary: build/macos-x64/FastikDrop
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Verify native architecture and run backend tests
+        run: |
+          test "$(go env GOOS)" = '${{ matrix.goos }}'
+          test "$(go env GOARCH)" = '${{ matrix.goarch }}'
+          git rev-parse HEAD
+          go test -mod=vendor ./...
+          go vet -mod=vendor ./...
+      - name: Check data races
+        if: matrix.os == 'linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -mod=vendor -race ./...
+      - name: Build standalone executable
+        env:
+          FASTIKDROP_BINARY: ${{ matrix.binary }}
+        run: |
+          mkdir -p "$(dirname "$FASTIKDROP_BINARY")"
+          go build -mod=vendor -trimpath -ldflags='-s -w' -o "$FASTIKDROP_BINARY" .
+          "$FASTIKDROP_BINARY" --version
+      - name: Build native macOS app launcher
+        if: matrix.os == 'macos'
+        run: go build -mod=vendor -trimpath -ldflags='-s -w' -o 'build/macos-${{ matrix.arch }}/FastikDrop-launcher' ./cmd/launcher
+      - name: Set up Node for frontend tests
+        if: matrix.os == 'linux'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Check frontend and release safety invariants
+        if: matrix.os == 'linux'
+        run: |
+          node --test tests/frontend.test.cjs
+          node --check web/app.js
+          node --check web/admin.js
+          python -m unittest discover -s scripts -p release_test.py
+      - name: Verify archive contents and executable permissions
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Install WebKit test browser
+        if: matrix.os == 'linux'
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.66.0
+          python -m playwright install --with-deps webkit
+      - name: Exercise real HTTPS uploads in WebKit
+        if: matrix.os == 'linux'
+        run: python tests/browser_smoke.py webkit
+      - name: Package desktop archive
+        if: matrix.os != 'linux'
+        run: python scripts/package.py --os '${{ matrix.os }}' --arch '${{ matrix.arch }}'
+      - name: Verify the downloaded macOS app representation
+        if: matrix.os == 'macos'
+        env:
+          FASTIKDROP_ARCH: ${{ matrix.arch }}
+        run: |
+          FASTIKDROP_SMOKE_ROOT=$(mktemp -d)
+          trap 'rm -rf "$FASTIKDROP_SMOKE_ROOT"' EXIT
+          FASTIKDROP_ARCHIVES=(dist/FastikDrop-*-macOS-"$FASTIKDROP_ARCH".zip)
+          test "${#FASTIKDROP_ARCHIVES[@]}" = 1
+          ditto -x -k "${FASTIKDROP_ARCHIVES[0]}" "$FASTIKDROP_SMOKE_ROOT/with spaces"
+          FASTIKDROP_APP="$FASTIKDROP_SMOKE_ROOT/with spaces/FastikDrop/FastikDrop.app"
+          codesign --verify --deep --strict "$FASTIKDROP_APP"
+          "$FASTIKDROP_APP/Contents/MacOS/FastikDrop-engine" --version
+          (cd "$FASTIKDROP_SMOKE_ROOT/with spaces/FastikDrop" && shasum -a 256 -c SHA256.txt)
+          python tests/macos_app_smoke.py "$FASTIKDROP_APP"
+      - name: Retain archive for this exact workflow run
+        if: matrix.os != 'linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/FastikDrop-*.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Retain browser diagnostics on failure
+        if: failure() && matrix.os == 'linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-diagnostics
+          path: test-output/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verified:
+    name: All desktop checks
+    needs: native
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every platform and browser check
+        env:
+          NATIVE_RESULT: ${{ needs.native.result }}
+        run: test "$NATIVE_RESULT" = success
+
+  publish:
+    name: Publish verified desktop release
+    needs: verified
+    if: >-
+      needs.verified.result == 'success' &&
+      github.repository == 'iluvcashnhash/fastikdrop' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the same verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Check whether this version is already published
+        id: release-needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release.py --check-needed
+      - name: Download only this run's desktop archives
+        if: steps.release-needed.outputs.needed == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Verify checksums and publish complete draft
+        if: steps.release-needed.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release.py --dist dist
