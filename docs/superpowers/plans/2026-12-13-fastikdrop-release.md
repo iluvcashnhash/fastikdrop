@@ -54,10 +54,12 @@
 
 - [x] Add pinned actions, native platform tests and WebKit upload smoke test.
 - [x] Independently review implementation and resolve material findings.
-- [ ] Push feature branch and open PR; run full CI on the exact candidate.
+- [x] Push feature branch and open PR; run full CI on the exact candidate.
 - [ ] Integrate only after checks pass, then build and publish v0.1.0 with four archives and checksums.
 - [ ] Verify release assets, update the existing Drive project context and provide user download links.
 
 ## Review resolutions
 
 Native Mach-O launcher replaces shell executable so signatures survive ZIP extraction. ZIP execute permissions are explicit even on Windows. Equivalent folder paths are no-ops before store locking. Draft release discovery uses authenticated pagination. Added failing regressions before fixes; full local backend/race, frontend, package and publication tests pass. Native CI remains the final integration gate. macOS external volumes without hard links remain unsupported and are documented.
+
+First native CI: both macOS architectures passed, including extracted-app LaunchServices launch and stop. Windows exposed wrapped file-exists classification, fixed with errors.Is. WebKit exposed queued-resume intent overwritten by an aborted attempt, reproduced by deterministic real-client tests and fixed. A second full CI checks the combined corrected candidate before main integration.

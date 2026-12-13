@@ -54,6 +54,20 @@ def run_browser(browser_name):
                 phone.on("pageerror", lambda e: errors.append(str(e)))
                 phone.goto(phone_url)
                 expect(phone.locator("#pick-files")).to_be_enabled()
+                def expect_completed(count):
+                    try:
+                        expect(phone.locator("#file-list [data-state=complete]")).to_have_count(count,timeout=30000)
+                    except Exception:
+                        # Keep failure evidence beside the existing screenshots,
+                        # without logging pairing URLs or authorization headers.
+                        rows = [{"state": row.get_attribute("data-state"),
+                                 "status": row.locator(".file-status").inner_text(),
+                                 "progress": row.locator(".file-size").inner_text()}
+                                for row in phone.locator("#file-list .file-row").all()]
+                        print(json.dumps({"browser":browser_name,"expected_complete":count,
+                                          "queue":rows,"page_errors":errors}),flush=True)
+                        phone.screenshot(path=str(OUT/f"phone-failed-{browser_name}.png"),full_page=True)
+                        raise
                 assert "code=" not in phone.url, "pair capability left in URL"
                 assert "admin=" not in admin.url, "admin capability left in URL"
                 admin.screenshot(path=str(OUT/f"desktop-{browser_name}.png"),full_page=True)
@@ -76,7 +90,7 @@ def run_browser(browser_name):
                 assert phone.locator("#file-list").inner_text().find("SHA-256 совпадает") >= 0
                 admin.locator("#transfer-list [data-state=complete]").first.wait_for(state="visible")
                 phone.locator("#files-input").set_input_files({"name":filename,"mimeType":"video/quicktime","buffer":b"second copy"})
-                expect(phone.locator("#file-list [data-state=complete]")).to_have_count(2,timeout=30000)
+                expect_completed(2)
                 assert (work/"received"/(Path(filename).stem+" (1).mov")).read_bytes() == b"second copy"
                 assert (work/"received"/filename).read_bytes() == payload
                 pause = {"triggered":False}
@@ -94,7 +108,7 @@ def run_browser(browser_name):
                 expect(phone.locator("#file-list .file-row").last).to_have_attribute("data-state","paused",timeout=30000)
                 assert not (work/"received"/resume_name).exists(), "partial file published before completion"
                 phone.locator("#file-list .file-row").last.locator(".file-action").click()
-                expect(phone.locator("#file-list [data-state=complete]")).to_have_count(3,timeout=30000)
+                expect_completed(3)
                 assert (work/"received"/resume_name).read_bytes() == payload
                 pause["triggered"] = False
                 partial_name = "Удалить-частичный-"+browser_name+".mov"

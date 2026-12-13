@@ -151,3 +151,154 @@ test('finish conflict while server verifies polls until the verified file is com
   });
   assert.equal(result.status,'complete');assert.equal(polls,3);
 });
+
+// Run the browser entry point itself: the queue is intentionally not replaced
+// by a test scheduler. Only DOM storage and the network boundary are simulated.
+function browserQueueFixture(bytes) {
+  const vm = require('node:vm');
+  const elements = new Map();
+  const element = () => ({
+    dataset:{}, children:[], listeners:new Map(), parts:new Map(),
+    addEventListener(name, handler) {this.listeners.set(name, handler);},
+    querySelector(selector) {
+      if (!this.parts.has(selector)) this.parts.set(selector, element());
+      return this.parts.get(selector);
+    },
+    append(child) {this.children.push(child);},
+    click() {return this.listeners.get('click')?.({target:this});}
+  });
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  get('file-template').content = {firstElementChild:{cloneNode:element}};
+  const storage = () => {
+    const data = new Map();
+    return {getItem:key=>data.get(key), setItem:(key,value)=>data.set(key,value), removeItem:key=>data.delete(key)};
+  };
+  let saved = Buffer.alloc(0);
+  let releaseAbort;
+  let held = false;
+  let finishCount = 0;
+  let resumeKey;
+  const shape = () => ({id:'queue-upload', offset:saved.length, chunkSize:4194304, status:'uploading'});
+  const respond = data => ({ok:true, status:200, json:async()=>data});
+  const fetch = async (url, options) => {
+    if (url === '/api/pair') return respond({token:'session', deviceName:'Test laptop', maxFileSize:50000});
+    if (url === '/api/uploads') {
+      const key = JSON.parse(options.body).resumeKey;
+      if (!resumeKey) resumeKey=key;
+      assert.equal(key,resumeKey,'resume must keep the same upload capability');
+      return respond(shape());
+    }
+    assert.equal(options.headers['X-Resume-Key'],resumeKey);
+    if (url.includes('/chunk?offset=')) {
+      if (!held) {
+        held = true;
+        return new Promise((resolve, reject) => {
+          // Browsers settle an aborted fetch asynchronously. Control that turn
+          // so the second click definitely happens before the first unwinds.
+          releaseAbort = (committed=false) => {
+            assert.equal(options.signal.aborted, true, 'the old request must be aborted');
+            if (committed) {
+              saved = Buffer.concat([saved, Buffer.from(options.body)]);
+              resolve(respond({offset:saved.length}));
+            } else reject(new DOMException('Request aborted', 'AbortError'));
+          };
+        });
+      }
+      const offset = Number(url.split('=')[1]);
+      assert.equal(offset, saved.length);
+      saved = Buffer.concat([saved, Buffer.from(options.body)]);
+      return respond({offset:saved.length});
+    }
+    if (url.endsWith('/finish')) {
+      finishCount++;
+      assert.deepEqual(saved, bytes, 'resume must publish exactly the selected bytes');
+      const sha256 = digest(saved);
+      assert.equal(JSON.parse(options.body).sha256, sha256);
+      return respond({...shape(),status:'complete',sha256,savedName:'resume.mov'});
+    }
+    if (url === '/api/uploads/queue-upload') {
+      if (options.method === 'DELETE') {saved=Buffer.alloc(0);return respond({ok:true});}
+      return respond(shape());
+    }
+    throw new Error('Unexpected request: '+url);
+  };
+  vm.runInNewContext(fs.readFileSync(appPath,'utf8'), {
+    FastikSHA256:SHA256, TextEncoder, Uint8Array, AbortController, DOMException,
+    URLSearchParams, URL, setTimeout, clearTimeout, performance, fetch,
+    crypto:crypto.webcrypto, localStorage:storage(), sessionStorage:storage(),
+    navigator:{userAgent:'iPhone'},
+    location:{hash:'#code=pairing',pathname:'/',search:'',origin:'https://receiver.test'},
+    history:{replaceState(){}}, addEventListener(){},
+    document:{getElementById:get, visibilityState:'hidden', addEventListener(){}}
+  }, {filename:appPath});
+  return {
+    get,
+    select() {
+      const file = new Blob([bytes],{type:'video/quicktime'});
+      file.name='resume.mov';file.lastModified=123;
+      get('files-input').listeners.get('change')({target:{files:[file],value:''}});
+    },
+    releaseAbort:(committed=false)=>releaseAbort(committed),
+    get waitingForChunk(){return !!releaseAbort;},
+    get finishCount(){return finishCount;},
+    get row(){return get('file-list').children[0];}
+  };
+}
+
+async function eventually(check, message) {
+  for (let i=0;i<100;i++) {
+    if (check()) return;
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  assert.ok(check(), typeof message==='function'?message():message);
+}
+
+test('immediate resume survives settlement of the previously aborted queue attempt', async () => {
+  const fixture = browserQueueFixture(Buffer.from('video bytes to keep intact across an immediate resume'));
+  await eventually(()=>fixture.get('pick-files').disabled===false,'pairing did not complete');
+  fixture.select();
+  await eventually(()=>fixture.waitingForChunk,'first transfer did not reach the network');
+  const action = fixture.row.querySelector('.file-action');
+  action.click();
+  assert.equal(fixture.row.dataset.state,'paused');
+  action.click();
+  assert.equal(fixture.row.dataset.state,'queued');
+  fixture.releaseAbort();
+  await eventually(()=>fixture.row.dataset.state==='complete',
+    ()=>'the aborted attempt overwrote the immediate resume request: '+fixture.row.dataset.state);
+  assert.equal(fixture.finishCount,1,'exactly one verified file must be finalized');
+});
+
+
+test('late progress from an aborted request does not overwrite a queued resume', async () => {
+  const fixture = browserQueueFixture(Buffer.from('chunk committed while pause was requested'));
+  await eventually(()=>fixture.get('pick-files').disabled===false,'pairing did not complete');
+  fixture.select();
+  await eventually(()=>fixture.waitingForChunk,'first transfer did not reach the network');
+  const action = fixture.row.querySelector('.file-action');
+  action.click();
+  action.click();
+  assert.equal(fixture.row.dataset.state,'queued');
+  fixture.releaseAbort(true);
+  await eventually(()=>fixture.row.dataset.state==='complete',
+    ()=>'stale progress overwrote the queued resume: '+fixture.row.dataset.state);
+  assert.equal(fixture.finishCount,1);
+});
+
+test('cancel takes precedence over a queued resume while the old attempt unwinds', async () => {
+  const fixture = browserQueueFixture(Buffer.from('cancel pending resume'));
+  await eventually(()=>fixture.get('pick-files').disabled===false,'pairing did not complete');
+  fixture.select();
+  await eventually(()=>fixture.waitingForChunk,'first transfer did not reach the network');
+  const action = fixture.row.querySelector('.file-action');
+  action.click();
+  action.click();
+  fixture.row.querySelector('.file-cancel').click();
+  assert.equal(fixture.row.dataset.state,'cancelling');
+  fixture.releaseAbort(true);
+  await eventually(()=>fixture.row.dataset.state==='cancelled','cancel did not finish');
+  assert.equal(fixture.finishCount,0,'cancelled bytes must not be published');
+});

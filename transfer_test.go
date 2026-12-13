@@ -158,8 +158,11 @@ func TestDuplicateNamesNeverOverwriteAndZeroByte(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if u.SavedName == "clip.mov" {
-		t.Fatal("overwrote old filename")
+	if u.SavedName != "clip (1).mov" {
+		t.Fatalf("expected duplicate suffix, got %q", u.SavedName)
+	}
+	if info, err := os.Stat(filepath.Join(s.Dir, u.SavedName)); err != nil || info.Size() != 0 {
+		t.Fatal("zero-byte duplicate was not published correctly", err)
 	}
 	b, _ := os.ReadFile(filepath.Join(s.Dir, "clip.mov"))
 	if string(b) != "existing" {

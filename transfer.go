@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -451,7 +452,7 @@ func (s *Store) Finish(id, key, sum string) (Transfer, error) {
 			return fail(e)
 		}
 		e = publishNoReplace(s.part(id), filepath.Join(s.Dir, destName))
-		if os.IsExist(e) {
+		if errors.Is(e, os.ErrExist) {
 			continue
 		}
 		if e != nil {

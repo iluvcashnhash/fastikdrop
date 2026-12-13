@@ -281,6 +281,10 @@
           const result=await transferFile(item.file,api,{
             resumeKey:item.key,fingerprint:item.fingerprint,signal:item.controller.signal,
             onProgress(event){
+              // A response can settle after pause/cancel. The next attempt
+              // reconciles its offset; stale progress must not replace the
+              // user's queued resume (or cancellation) while this one unwinds.
+              if(item.controller.signal.aborted)return;
               if(event.id)item.id=event.id;
               if(event.offset!==undefined)item.offset=event.offset;
               if(event.stage)item.stage=event.stage;
@@ -295,7 +299,11 @@
           storage.remove('localStorage','fastikdrop.resume.'+item.fingerprint);memoryKeys.delete(item.fingerprint);
           updateItem(item);
         } catch(error) {
-          if(item.controller.signal.aborted){if(!item.cancelRequested)item.stage='paused';}
+          if(item.controller.signal.aborted){
+            // Resume may be clicked before the aborted fetch rejects. Keep
+            // that queued intent so this pump starts a fresh attempt below.
+            if(!item.cancelRequested&&item.stage!=='queued')item.stage='paused';
+          }
           else {
             item.stage='error';item.error=error.message;
             if(error.status===401||error.status===403){
